@@ -1,0 +1,1969 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoRaport Naratif — Multi-Mapel & Predikat A-D</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+
+    /* Styling khusus untuk koreksi narasi inline di halaman pratinjau */
+    .editable-narasi {
+      outline: none;
+      border-radius: 6px;
+      padding: 2px 4px;
+      margin: -2px -4px;
+      transition: background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .editable-narasi:hover {
+      background-color: #ecfdf5;
+      box-shadow: inset 0 0 0 1px #6ee7b7;
+      cursor: text;
+    }
+
+    .editable-narasi:focus {
+      background-color: #ffffff;
+      box-shadow: 0 0 0 2px #059669;
+    }
+
+    /* Styling cetak / print PDF */
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 12mm 14mm;
+      }
+
+      body {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        font-size: 11pt;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      .print-only-container {
+        box-shadow: none !important;
+        border: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+        width: 100% !important;
+      }
+
+      .editable-narasi {
+        background: transparent !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+
+      table {
+        page-break-inside: auto;
+      }
+
+      tr {
+        page-break-inside: avoid;
+        page-break-after: auto;
+      }
+
+      .section-block {
+        page-break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen antialiased">
+  <div id="app"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const STORAGE_KEY = "autoraport_naratif_standalone_v3";
+      const PREDICATE_SCALE = ["A", "B", "C", "D"];
+
+      // Kondisi observasi tambahan yang dapat dipilih guru
+      const CONDITION_TAGS = [
+        { id: "konsisten", label: "Perlu menjaga konsistensi" },
+        { id: "mandiri", label: "Sudah cukup mandiri" },
+        { id: "bimbingan_rumah", label: "Perlu dukungan murajaah/pembiasaan di rumah" },
+        { id: "sangat_aktif", label: "Sangat aktif dan antusias" },
+        { id: "perlu_arahan", label: "Masih memerlukan arahan berkala" }
+      ];
+
+      function createDefaultSentenceBank() {
+        return {
+          predicateTemplates: {
+            A: "{nama} menunjukkan capaian sangat baik (A) pada {variabel} ({mapel}).",
+            B: "{nama} menunjukkan capaian baik (B) pada {variabel} ({mapel}).",
+            C: "{nama} menunjukkan capaian cukup (C) pada {variabel} ({mapel}).",
+            D: "{nama} perlu bimbingan (D) pada {variabel} ({mapel})."
+          },
+          conditionTemplates: {
+            konsisten: "Perlu menjaga konsistensi.",
+            mandiri: "Sudah cukup mandiri.",
+            bimbingan_rumah: "Perlu dukungan murajaah/pembiasaan di rumah.",
+            sangat_aktif: "Sangat aktif dan antusias.",
+            perlu_arahan: "Masih memerlukan arahan berkala."
+          }
+        };
+      }
+
+      function resolveEffectivePredicate(rawValue, varType) {
+        if (varType === "score") {
+          const num = parseFloat(rawValue);
+          if (isNaN(num)) return "B";
+          if (num >= 90) return "A";
+          if (num >= 80) return "B";
+          if (num >= 70) return "C";
+          return "D";
+        }
+        if (PREDICATE_SCALE.includes(rawValue)) return rawValue;
+        return "B";
+      }
+
+      function generateNarrativeForVariable(student, subject, variable, sentenceBank) {
+        const name = (student.name || "Siswa").trim();
+        const subjData = (student.gradesBySubject && student.gradesBySubject[subject.id]) || {};
+        const entry = subjData[variable.id] || {
+          value: variable.type === "predicate" ? "B" : "",
+          note: ""
+        };
+
+        const pred = resolveEffectivePredicate(entry.value, variable.type);
+        const tplGroup = variable.templates || {};
+        const bankPredTpl =
+          (sentenceBank && sentenceBank.predicateTemplates && sentenceBank.predicateTemplates[pred]) || "";
+
+        let baseText =
+          (tplGroup[pred] && tplGroup[pred].trim()) ||
+          (bankPredTpl && bankPredTpl.trim()) ||
+          "{nama} menunjukkan capaian {predikat} pada {variabel}.";
+
+        if (variable.type === "text" && entry.value && entry.value.trim()) {
+          baseText = `${baseText} (Capaian: ${entry.value.trim()}).`;
+        }
+
+        const tags = Array.isArray(student.conditionTags) ? student.conditionTags : [];
+        const bankCond = (sentenceBank && sentenceBank.conditionTemplates) || {};
+        const extraTagText = tags
+          .map((tId) => (bankCond[tId] || "").trim())
+          .filter(Boolean)
+          .join(" ");
+
+        let result = baseText
+          .replace(/\{nama\}/g, name)
+          .replace(/\{predikat\}/g, pred)
+          .replace(/\{variabel\}/g, variable.label)
+          .replace(/\{mapel\}/g, subject.name)
+          .trim();
+
+        if (extraTagText && !result.toLowerCase().includes(extraTagText.toLowerCase())) {
+          result = `${result} ${extraTagText}`.trim();
+        }
+
+        return result;
+      }
+
+      function ensureStudentSubjectEntries(student, subjects, sentenceBank) {
+        if (!student.gradesBySubject) student.gradesBySubject = {};
+        if (!student.manualEdits) student.manualEdits = {};
+
+        subjects.forEach((subj) => {
+          if (!student.gradesBySubject[subj.id]) student.gradesBySubject[subj.id] = {};
+          const sMap = student.gradesBySubject[subj.id];
+
+          subj.variables.forEach((v) => {
+            if (!sMap[v.id]) {
+              const defaultVal = v.type === "predicate" ? "B" : "";
+              sMap[v.id] = { value: defaultVal, note: "" };
+            }
+            const editKey = `${subj.id}::${v.id}`;
+            if (!sMap[v.id].note && !student.manualEdits[editKey]) {
+              sMap[v.id].note = generateNarrativeForVariable(student, subj, v, sentenceBank);
+            }
+          });
+        });
+      }
+
+      function createInitialState() {
+        const subjects = [];
+        const sentenceBank = createDefaultSentenceBank();
+        const students = [
+          {
+            id: "siswa-contoh-1",
+            name: "AINUN QUMAIRA NURHAYATI",
+            tingkatan: "",
+            kelas: "",
+            semester: "Semester I (2026 – 2027)",
+            conditionTags: [],
+            manualEdits: {},
+            gradesBySubject: {}
+          }
+        ];
+
+        return {
+          activeTab: "input",
+          selectedStudentId: "siswa-contoh-1",
+          selectedSubjectId: "",
+          lastSavedAt: new Date().toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          }),
+          schoolInfo: {
+            namaSekolah: "SEKOLAH MENENGAH PERTAMA ISLAM TERPADU (SMPIT)",
+            brandTitle: "SETYA DHARMA",
+            alamat: "Jln. Naroggong Km.21 RT.02/01 Kp.Rawahingkik Desa Limusnunggal Kec.Cileungsi",
+            kontak: "No.Telp ( 021 ) 8248 3041 , 0821 1831 7946",
+            judulRaport: "LAPORAN PERKEMBANGAN SISWA SEMESTER I (2026 – 2027)",
+            tempatTanggal: "Cileungsi, 24 Desember 2026",
+            kepalaSekolah: "Ismayanti, S.Pd",
+            waliKelasLabel: "Guru Kelas",
+            waliKelasNama: "Salwa Suci Sulistiyani",
+            keteranganSkala: "A = Sangat Baik; B = Baik; C = Cukup; D = Perlu Bimbingan",
+            catatanBawah: "Predikat diisi berdasarkan observasi guru, capaian kompetensi, dan pembiasaan yang nyata."
+          },
+          subjects,
+          students,
+          sentenceBank
+        };
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return createInitialState();
+          const parsed = JSON.parse(raw);
+          const fallback = createInitialState();
+          const merged = {
+            ...fallback,
+            ...parsed,
+            schoolInfo: { ...fallback.schoolInfo, ...(parsed.schoolInfo || {}) },
+            sentenceBank: {
+              ...fallback.sentenceBank,
+              ...(parsed.sentenceBank || {}),
+              predicateTemplates: {
+                ...fallback.sentenceBank.predicateTemplates,
+                ...((parsed.sentenceBank && parsed.sentenceBank.predicateTemplates) || {})
+              },
+              conditionTemplates: {
+                ...fallback.sentenceBank.conditionTemplates,
+                ...((parsed.sentenceBank && parsed.sentenceBank.conditionTemplates) || {})
+              }
+            },
+            subjects: Array.isArray(parsed.subjects) ? parsed.subjects : [],
+            students: Array.isArray(parsed.students) && parsed.students.length > 0 ? parsed.students : fallback.students
+          };
+
+          if (!merged.subjects.some((s) => s.id === merged.selectedSubjectId)) {
+            merged.selectedSubjectId = merged.subjects[0]?.id || "";
+          }
+          if (!merged.students.some((st) => st.id === merged.selectedStudentId)) {
+            merged.selectedStudentId = merged.students[0].id;
+          }
+
+          merged.students.forEach((st) =>
+            ensureStudentSubjectEntries(st, merged.subjects, merged.sentenceBank)
+          );
+          return merged;
+        } catch (err) {
+          console.error("Gagal memuat state:", err);
+          return createInitialState();
+        }
+      }
+
+      let state = loadState();
+      let toastMessage = null;
+      let toastTimer = null;
+
+      function showToast(msg) {
+        toastMessage = msg;
+        if (toastTimer) clearTimeout(toastTimer);
+        render();
+        toastTimer = setTimeout(() => {
+          toastMessage = null;
+          render();
+        }, 2500);
+      }
+
+      function saveState(notify = false) {
+        try {
+          state.lastSavedAt = new Date().toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          });
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          if (notify) showToast("Perubahan tersimpan otomatis");
+        } catch (err) {
+          console.error("Gagal menyimpan ke localStorage:", err);
+        }
+      }
+
+      function getSelectedStudent() {
+        return state.students.find((s) => s.id === state.selectedStudentId) || state.students[0];
+      }
+
+      function getSelectedSubject() {
+        return state.subjects.find((s) => s.id === state.selectedSubjectId) || null;
+      }
+
+      function getEntry(student, subjectId, variableId) {
+        if (!student.gradesBySubject[subjectId]) student.gradesBySubject[subjectId] = {};
+        if (!student.gradesBySubject[subjectId][variableId]) {
+          student.gradesBySubject[subjectId][variableId] = { value: "B", note: "" };
+        }
+        return student.gradesBySubject[subjectId][variableId];
+      }
+
+      function updateVariableValue(studentId, subjectId, variableId, newValue) {
+        const student = state.students.find((s) => s.id === studentId);
+        const subject = state.subjects.find((s) => s.id === subjectId);
+        if (!student || !subject) return;
+        const variable = subject.variables.find((v) => v.id === variableId);
+        if (!variable) return;
+
+        const entry = getEntry(student, subjectId, variableId);
+        entry.value = newValue;
+
+        const editKey = `${subjectId}::${variableId}`;
+        if (!student.manualEdits[editKey]) {
+          entry.note = generateNarrativeForVariable(student, subject, variable, state.sentenceBank);
+        }
+
+        saveState();
+        render();
+      }
+
+      function updateNarrativeManual(studentId, subjectId, variableId, newNote) {
+        const student = state.students.find((s) => s.id === studentId);
+        if (!student) return;
+        const entry = getEntry(student, subjectId, variableId);
+        entry.note = newNote.trim();
+        student.manualEdits[`${subjectId}::${variableId}`] = true;
+        saveState();
+      }
+
+      function regenerateNarrative(studentId, subjectId, targetVariableId = "ALL") {
+        const student = state.students.find((s) => s.id === studentId);
+        const subject = state.subjects.find((s) => s.id === subjectId);
+        if (!student || !subject) return;
+
+        const targets =
+          targetVariableId === "ALL"
+            ? subject.variables
+            : subject.variables.filter((v) => v.id === targetVariableId);
+
+        targets.forEach((v) => {
+          delete student.manualEdits[`${subjectId}::${v.id}`];
+          const entry = getEntry(student, subjectId, v.id);
+          entry.note = generateNarrativeForVariable(student, subject, v, state.sentenceBank);
+        });
+
+        saveState();
+        showToast(
+          targetVariableId === "ALL"
+            ? `Narasi mapel ${subject.name} untuk ${student.name} disusun ulang`
+            : "Narasi variabel disusun ulang dari template"
+        );
+        render();
+      }
+
+      function toggleConditionTag(studentId, tagId) {
+        const student = state.students.find((s) => s.id === studentId);
+        if (!student) return;
+
+        const idx = student.conditionTags.indexOf(tagId);
+        if (idx >= 0) student.conditionTags.splice(idx, 1);
+        else student.conditionTags.push(tagId);
+
+        state.subjects.forEach((subj) => {
+          subj.variables.forEach((v) => {
+            const editKey = `${subj.id}::${v.id}`;
+            if (!student.manualEdits[editKey]) {
+              const entry = getEntry(student, subj.id, v.id);
+              entry.note = generateNarrativeForVariable(student, subj, v, state.sentenceBank);
+            }
+          });
+        });
+
+        saveState();
+        render();
+      }
+
+      function applySentenceBankToStudents(forceOverwrite = false) {
+        state.students.forEach((st) => {
+          state.subjects.forEach((subj) => {
+            subj.variables.forEach((v) => {
+              const editKey = `${subj.id}::${v.id}`;
+              if (forceOverwrite) {
+                delete st.manualEdits[editKey];
+              }
+              if (!st.manualEdits[editKey]) {
+                const entry = getEntry(st, subj.id, v.id);
+                entry.note = generateNarrativeForVariable(st, subj, v, state.sentenceBank);
+              }
+            });
+          });
+        });
+        saveState();
+        showToast(
+          forceOverwrite
+            ? "Bank Kalimat diterapkan ke seluruh narasi siswa"
+            : "Bank Kalimat diterapkan ke narasi otomatis"
+        );
+        render();
+      }
+
+      function addNewStudent() {
+        const nameInput = document.getElementById("new-student-name");
+        const jilidInput = document.getElementById("new-student-jilid");
+        const rawName = (nameInput?.value || "").trim().toUpperCase();
+        const rawJilid = (jilidInput?.value || "").trim();
+
+        if (!rawName) {
+          showToast("Masukkan nama siswa terlebih dahulu");
+          return;
+        }
+
+        const newStudent = {
+          id: "siswa-" + Date.now(),
+          name: rawName,
+          tingkatan: rawJilid,
+          kelas: "",
+          semester: "Semester I (2026 – 2027)",
+          conditionTags: [],
+          manualEdits: {},
+          gradesBySubject: {}
+        };
+
+        ensureStudentSubjectEntries(newStudent, state.subjects, state.sentenceBank);
+        state.students.push(newStudent);
+        state.selectedStudentId = newStudent.id;
+        saveState();
+        showToast(`Siswa "${rawName}" ditambahkan`);
+        render();
+      }
+
+      function deleteStudent(studentId) {
+        if (state.students.length <= 1) {
+          showToast("Minimal harus tersisa 1 data siswa");
+          return;
+        }
+        state.students = state.students.filter((s) => s.id !== studentId);
+        if (state.selectedStudentId === studentId) {
+          state.selectedStudentId = state.students[0].id;
+        }
+        saveState();
+        showToast("Data siswa dihapus");
+        render();
+      }
+
+      function addSubject() {
+        const inputEl = document.getElementById("new-subject-name");
+        const teacherEl = document.getElementById("new-subject-teacher");
+        const name = (inputEl?.value || "").trim();
+        if (!name) {
+          showToast("Masukkan nama mata pelajaran terlebih dahulu");
+          return;
+        }
+
+        const newSubj = {
+          id: "mapel-" + Date.now(),
+          name,
+          teacher: (teacherEl?.value || "").trim(),
+          variables: []
+        };
+
+        state.subjects.push(newSubj);
+        state.selectedSubjectId = newSubj.id;
+        state.students.forEach((st) => ensureStudentSubjectEntries(st, state.subjects, state.sentenceBank));
+        saveState();
+        showToast(`Mata pelajaran "${name}" ditambahkan`);
+        render();
+      }
+
+      function deleteSubject(subjectId) {
+        state.subjects = state.subjects.filter((s) => s.id !== subjectId);
+        if (state.selectedSubjectId === subjectId) {
+          state.selectedSubjectId = state.subjects[0]?.id || "";
+        }
+        saveState();
+        showToast("Mata pelajaran dihapus");
+        render();
+      }
+
+      function addVariableToSubject(subjectId) {
+        const subject = state.subjects.find((s) => s.id === subjectId);
+        if (!subject) return;
+
+        const labelInput = document.getElementById("new-var-label");
+        const typeSelect = document.getElementById("new-var-type");
+        const label = (labelInput?.value || "").trim();
+        const type = typeSelect?.value || "predicate";
+
+        if (!label) {
+          showToast("Masukkan nama variabel penilaian terlebih dahulu");
+          return;
+        }
+
+        const newVar = {
+          id: "var_" + Date.now(),
+          label,
+          type,
+          templates: { A: "", B: "", C: "", D: "" }
+        };
+
+        subject.variables.push(newVar);
+        state.students.forEach((st) => ensureStudentSubjectEntries(st, state.subjects, state.sentenceBank));
+        saveState();
+        showToast(`Variabel "${label}" ditambahkan`);
+        render();
+      }
+
+      function deleteVariableFromSubject(subjectId, variableId) {
+        const subject = state.subjects.find((s) => s.id === subjectId);
+        if (!subject) return;
+        subject.variables = subject.variables.filter((v) => v.id !== variableId);
+        saveState();
+        showToast("Variabel penilaian dihapus");
+        render();
+      }
+
+      function moveVariable(subjectId, variableId, direction) {
+        const subject = state.subjects.find((s) => s.id === subjectId);
+        if (!subject) return;
+        const idx = subject.variables.findIndex((v) => v.id === variableId);
+        if (idx < 0) return;
+        const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= subject.variables.length) return;
+
+        const temp = subject.variables[idx];
+        subject.variables[idx] = subject.variables[targetIdx];
+        subject.variables[targetIdx] = temp;
+        saveState();
+        render();
+      }
+
+      function exportBackupJson() {
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "backup-autoraport-naratif.json";
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast("File backup JSON diunduh");
+      }
+
+      function resetAllData() {
+        localStorage.removeItem(STORAGE_KEY);
+        state = createInitialState();
+        saveState();
+        showToast("Data direset ke kondisi awal");
+        render();
+      }
+
+      function renderTopHeader() {
+        return `
+          <header class="no-print bg-emerald-950 text-white border-b border-emerald-800 sticky top-0 z-30 shadow-sm">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-emerald-600/30 border border-emerald-400/40 flex items-center justify-center font-bold text-emerald-200 text-lg shrink-0">
+                  AR
+                </div>
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">AutoRaport Naratif</h1>
+                    <span class="text-xs px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-200 border border-emerald-700">
+                      Skala A–D • Multi-Mapel
+                    </span>
+                  </div>
+                  <p class="text-xs text-emerald-200/80">
+                    Tersimpan otomatis di browser (${escapeHtml(state.lastSavedAt)})
+                  </p>
+                </div>
+              </div>
+
+              <nav class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  data-action="switch-tab"
+                  data-tab="input"
+                  class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+                    state.activeTab === "input"
+                      ? "bg-emerald-500 text-emerald-950 font-semibold shadow-sm"
+                      : "bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800"
+                  }"
+                >
+                  1. Input &amp; Panel Siswa
+                </button>
+                <button
+                  type="button"
+                  data-action="switch-tab"
+                  data-tab="subjects"
+                  class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+                    state.activeTab === "subjects"
+                      ? "bg-emerald-500 text-emerald-950 font-semibold shadow-sm"
+                      : "bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800"
+                  }"
+                >
+                  2. Mapel &amp; Variabel
+                </button>
+                <button
+                  type="button"
+                  data-action="switch-tab"
+                  data-tab="bank"
+                  class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+                    state.activeTab === "bank"
+                      ? "bg-emerald-500 text-emerald-950 font-semibold shadow-sm"
+                      : "bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800"
+                  }"
+                >
+                  3. Bank Kalimat &amp; Kondisi
+                </button>
+                <button
+                  type="button"
+                  data-action="switch-tab"
+                  data-tab="preview"
+                  class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${
+                    state.activeTab === "preview"
+                      ? "bg-emerald-500 text-emerald-950 font-semibold shadow-sm"
+                      : "bg-emerald-900/70 text-emerald-100 hover:bg-emerald-800"
+                  }"
+                >
+                  4. Pratinjau &amp; Cetak
+                </button>
+              </nav>
+            </div>
+          </header>
+
+          ${
+            toastMessage
+              ? `<div class="no-print fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-lg border border-slate-700 flex items-center gap-2">
+                   <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                   <span>${escapeHtml(toastMessage)}</span>
+                 </div>`
+              : ""
+          }
+        `;
+      }
+
+      function renderInputTab() {
+        const student = getSelectedStudent();
+        const subject = getSelectedSubject();
+        const manualCount = Object.keys(student.manualEdits || {}).length;
+
+        return `
+          <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+            <!-- Baris Pemilihan Mapel, Siswa & Tambah Siswa -->
+            <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
+                <div>
+                  <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                    Mata Pelajaran Aktif
+                  </label>
+                  ${
+                    state.subjects.length === 0
+                      ? `<button
+                           type="button"
+                           data-action="switch-tab"
+                           data-tab="subjects"
+                           class="rounded-xl border border-dashed border-emerald-500 bg-emerald-50/70 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-900 hover:bg-emerald-100"
+                         >
+                           + Isi Mata Pelajaran Manual
+                         </button>`
+                      : `<select
+                           id="select-subject-main"
+                           class="rounded-xl border border-emerald-400 bg-emerald-50/60 px-3.5 py-2 text-sm font-bold text-emerald-950 focus:border-emerald-600 focus:outline-none"
+                         >
+                           ${state.subjects
+                             .map(
+                               (sub) =>
+                                 `<option value="${sub.id}" ${sub.id === subject?.id ? "selected" : ""}>${escapeHtml(
+                                   sub.name
+                                 )} (${sub.variables.length} variabel)</option>`
+                             )
+                             .join("")}
+                         </select>`
+                  }
+                </div>
+
+                <div>
+                  <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                    Siswa Aktif di Panel Detail
+                  </label>
+                  <select
+                    id="select-student-main"
+                    class="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 focus:border-emerald-600 focus:outline-none"
+                  >
+                    ${state.students
+                      .map(
+                        (s) =>
+                          `<option value="${s.id}" ${s.id === student.id ? "selected" : ""}>${escapeHtml(
+                            s.name
+                          )}${s.tingkatan ? ` (${escapeHtml(s.tingkatan)})` : ""}</option>`
+                      )
+                      .join("")}
+                  </select>
+                </div>
+
+                <div class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2">
+                  <div><strong>Skala Predikat:</strong> A, B, C, D</div>
+                  <div><strong>Edit Manual:</strong> ${manualCount} narasi tersimpan</div>
+                </div>
+              </div>
+
+              <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
+                <div>
+                  <label class="block text-xs font-medium text-slate-500 mb-1">Nama Siswa Baru</label>
+                  <input
+                    id="new-student-name"
+                    type="text"
+                    placeholder="Ketik nama siswa..."
+                    class="rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-slate-500 mb-1">Tingkatan / Kelas (Manual)</label>
+                  <input
+                    id="new-student-jilid"
+                    type="text"
+                    value=""
+                    placeholder="Ketik tingkatan/kelas..."
+                    class="rounded-xl border border-slate-300 px-3 py-2 text-sm w-full sm:w-44 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-action="add-student"
+                  class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition shadow-sm"
+                >
+                  + Tambah Siswa
+                </button>
+              </div>
+            </section>
+
+            ${
+              !subject
+                ? `<section class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center shadow-sm space-y-3">
+                     <h2 class="text-base sm:text-lg font-bold text-slate-800">Belum Ada Mata Pelajaran</h2>
+                     <p class="text-xs sm:text-sm text-slate-500 max-w-xl mx-auto">
+                       Silakan isi mata pelajaran dan tentukan sendiri jumlah serta nama variabel penilaiannya secara manual.
+                     </p>
+                     <button
+                       type="button"
+                       data-action="switch-tab"
+                       data-tab="subjects"
+                       class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition"
+                     >
+                       Buka Pengaturan Mapel &amp; Variabel
+                     </button>
+                   </section>`
+                : `<!-- Tabel Massal Dinamis sesuai Mata Pelajaran Aktif -->
+            <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h2 class="text-base sm:text-lg font-bold text-slate-900">
+                    Tabel Massal — ${escapeHtml(subject.name)}
+                  </h2>
+                  <p class="text-xs sm:text-sm text-slate-500">
+                    Kolom menyesuaikan variabel penilaian mata pelajaran aktif. Klik nama siswa untuk membuka Panel Detail.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-action="switch-tab"
+                  data-tab="subjects"
+                  class="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 self-start sm:self-auto"
+                >
+                  Atur Variabel Mapel Ini
+                </button>
+              </div>
+
+              <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                  <thead>
+                    <tr class="bg-slate-50 border-b border-slate-200 text-slate-700">
+                      <th class="py-2.5 px-3 font-semibold sticky left-0 bg-slate-50 z-10 min-w-[210px]">Nama Siswa</th>
+                      ${
+                        subject.variables.length === 0
+                          ? `<th class="py-2.5 px-4 text-center font-medium text-slate-500">Belum ada variabel — tambahkan di menu Mapel &amp; Variabel</th>`
+                          : subject.variables
+                              .map(
+                                (v) => `
+                                  <th class="py-2.5 px-2.5 font-semibold text-center min-w-[140px]" title="${escapeHtml(v.label)}">
+                                    <div class="line-clamp-2 leading-snug">${escapeHtml(v.label)}</div>
+                                    <div class="text-[10px] font-normal text-slate-400 uppercase mt-0.5">${
+                                      v.type === "predicate" ? "Predikat A–D" : v.type === "score" ? "Nilai 0–100" : "Catatan/Target"
+                                    }</div>
+                                  </th>
+                                `
+                              )
+                              .join("")
+                      }
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${state.students
+                      .map((st) => {
+                        const isSelected = st.id === student.id;
+                        return `
+                          <tr class="${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50/80"} transition">
+                            <td class="py-2.5 px-3 font-semibold sticky left-0 ${
+                              isSelected ? "bg-emerald-50 text-emerald-950" : "bg-white text-slate-800"
+                            } z-10 border-r border-slate-100">
+                              <button
+                                type="button"
+                                data-action="select-student"
+                                data-student-id="${st.id}"
+                                class="text-left w-full flex items-center justify-between gap-2 group"
+                              >
+                                <span class="truncate">${escapeHtml(st.name)}</span>
+                                <span class="text-[11px] px-2 py-0.5 rounded-md ${
+                                  isSelected
+                                    ? "bg-emerald-600 text-white"
+                                    : "bg-slate-100 text-slate-600 group-hover:bg-emerald-100 group-hover:text-emerald-800"
+                                }">
+                                  ${isSelected ? "Aktif" : "Pilih"}
+                                </span>
+                              </button>
+                            </td>
+                            ${
+                              subject.variables.length === 0
+                                ? `<td class="py-2.5 px-3 text-center text-xs text-slate-400">-</td>`
+                                : subject.variables
+                                    .map((v) => {
+                                      const entry = getEntry(st, subject.id, v.id);
+                                      if (v.type === "predicate") {
+                                        return `
+                                          <td class="py-2 px-2 text-center">
+                                            <select
+                                              data-action="var-value-change"
+                                              data-student-id="${st.id}"
+                                              data-subject-id="${subject.id}"
+                                              data-variable-id="${v.id}"
+                                              class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 focus:border-emerald-600 focus:outline-none"
+                                            >
+                                              ${PREDICATE_SCALE.map(
+                                                (opt) =>
+                                                  `<option value="${opt}" ${entry.value === opt ? "selected" : ""}>${opt}</option>`
+                                              ).join("")}
+                                            </select>
+                                          </td>
+                                        `;
+                                      }
+                                      if (v.type === "score") {
+                                        return `
+                                          <td class="py-2 px-2 text-center">
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              max="100"
+                                              data-action="var-value-input"
+                                              data-student-id="${st.id}"
+                                              data-subject-id="${subject.id}"
+                                              data-variable-id="${v.id}"
+                                              value="${escapeAttr(entry.value)}"
+                                              class="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-center focus:border-emerald-600 focus:outline-none"
+                                            />
+                                          </td>
+                                        `;
+                                      }
+                                      return `
+                                        <td class="py-2 px-2">
+                                          <input
+                                            type="text"
+                                            data-action="var-value-input"
+                                            data-student-id="${st.id}"
+                                            data-subject-id="${subject.id}"
+                                            data-variable-id="${v.id}"
+                                            value="${escapeAttr(entry.value)}"
+                                            class="w-full min-w-[140px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
+                                          />
+                                        </td>
+                                      `;
+                                    })
+                                    .join("")
+                            }
+                          </tr>
+                        `;
+                      })
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Panel Detail Siswa Terpilih -->
+            <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-6">
+              <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-100 pb-4">
+                <div>
+                  <span class="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                    Panel Detail Siswa • ${escapeHtml(subject.name)}
+                  </span>
+                  <h2 class="text-lg sm:text-xl font-bold text-slate-900 mt-0.5">${escapeHtml(student.name)}</h2>
+                  <p class="text-xs sm:text-sm text-slate-500">
+                    Sesuaikan nilai/predikat, tag kondisi, atau edit narasi secara langsung. Editan manual tetap terjaga.
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-action="delete-student"
+                    data-student-id="${student.id}"
+                    class="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs sm:text-sm font-semibold transition"
+                  >
+                    Hapus Siswa
+                  </button>
+                  <button
+                    type="button"
+                    data-action="regenerate-subject-all"
+                    data-student-id="${student.id}"
+                    data-subject-id="${subject.id}"
+                    class="px-3.5 py-2 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs sm:text-sm font-semibold transition"
+                  >
+                    Generate Ulang Mapel Ini
+                  </button>
+                  <button
+                    type="button"
+                    data-action="go-preview"
+                    data-student-id="${student.id}"
+                    data-subject-id="${subject.id}"
+                    class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition shadow-sm"
+                  >
+                    Buka Pratinjau Raport →
+                  </button>
+                </div>
+              </div>
+
+              <!-- Tag Kondisi Observasi -->
+              <div class="bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+                <div class="text-xs font-semibold text-slate-700 mb-2">
+                  Tag Kondisi Observasi Tambahan (Otomatis melengkapi narasi yang belum diedit manual)
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  ${CONDITION_TAGS.map((tag) => {
+                    const active = student.conditionTags.includes(tag.id);
+                    return `
+                      <button
+                        type="button"
+                        data-action="toggle-tag"
+                        data-student-id="${student.id}"
+                        data-tag-id="${tag.id}"
+                        class="px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+                          active
+                            ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
+                            : "bg-white text-slate-700 border-slate-300 hover:border-emerald-500"
+                        }"
+                      >
+                        ${active ? "✓ " : "+ "}${escapeHtml(tag.label)}
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+
+              <!-- Daftar Variabel & Narasi Dinamis -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                ${
+                  subject.variables.length === 0
+                    ? `<div class="col-span-full p-5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 text-center text-xs sm:text-sm text-slate-500">
+                         Belum ada variabel penilaian pada mata pelajaran <strong>${escapeHtml(subject.name)}</strong>.
+                       </div>`
+                    : subject.variables
+                        .map((v) => {
+                          const entry = getEntry(student, subject.id, v.id);
+                          const isManual = !!student.manualEdits[`${subject.id}::${v.id}`];
+
+                          let inputControl = "";
+                          if (v.type === "predicate") {
+                            inputControl = `
+                              <select
+                                data-action="var-value-change"
+                                data-student-id="${student.id}"
+                                data-subject-id="${subject.id}"
+                                data-variable-id="${v.id}"
+                                class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800"
+                              >
+                                ${PREDICATE_SCALE.map(
+                                  (opt) =>
+                                    `<option value="${opt}" ${entry.value === opt ? "selected" : ""}>Predikat ${opt}</option>`
+                                ).join("")}
+                              </select>
+                            `;
+                          } else if (v.type === "score") {
+                            inputControl = `
+                              <input
+                                type="number"
+                                min="0"
+                                max="100"
+                                data-action="var-value-input"
+                                data-student-id="${student.id}"
+                                data-subject-id="${subject.id}"
+                                data-variable-id="${v.id}"
+                                value="${escapeAttr(entry.value)}"
+                                class="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-center"
+                              />
+                            `;
+                          } else {
+                            inputControl = `
+                              <input
+                                type="text"
+                                data-action="var-value-input"
+                                data-student-id="${student.id}"
+                                data-subject-id="${subject.id}"
+                                data-variable-id="${v.id}"
+                                value="${escapeAttr(entry.value)}"
+                                placeholder="Isi keterangan/target..."
+                                class="w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                              />
+                            `;
+                          }
+
+                          return `
+                            <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-2.5">
+                              <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="text-xs sm:text-sm font-bold text-slate-800">${escapeHtml(v.label)}</span>
+                                ${inputControl}
+                              </div>
+                              <div class="flex items-center justify-between gap-2">
+                                <span class="text-xs text-slate-500">
+                                  Narasi
+                                  ${
+                                    isManual
+                                      ? `<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800">Diedit Manual</span>`
+                                      : `<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-100 text-emerald-800">Otomatis</span>`
+                                  }
+                                </span>
+                                <button
+                                  type="button"
+                                  data-action="regen-single-var"
+                                  data-student-id="${student.id}"
+                                  data-subject-id="${subject.id}"
+                                  data-variable-id="${v.id}"
+                                  class="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline"
+                                >
+                                  Generate Ulang
+                                </button>
+                              </div>
+                              <textarea
+                                rows="2"
+                                data-action="narrative-textarea"
+                                data-student-id="${student.id}"
+                                data-subject-id="${subject.id}"
+                                data-variable-id="${v.id}"
+                                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-800 focus:border-emerald-600 focus:outline-none"
+                              >${escapeHtml(entry.note || "")}</textarea>
+                            </div>
+                          `;
+                        })
+                        .join("")
+                }
+              </div>
+            </section>`
+            }
+          </main>
+        `;
+      }
+
+      function renderPreviewTab() {
+        const student = getSelectedStudent();
+        const subject = getSelectedSubject();
+        const school = state.schoolInfo || {};
+
+        return `
+          <main class="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+            <!-- Toolbar kontrol pratinjau, backup & cetak -->
+            <section class="no-print bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
+                <div>
+                  <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                    Pilih Siswa
+                  </label>
+                  <select
+                    id="preview-student-select"
+                    class="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 focus:border-emerald-600 focus:outline-none"
+                  >
+                    ${state.students
+                      .map(
+                        (s) =>
+                          `<option value="${s.id}" ${s.id === student.id ? "selected" : ""}>${escapeHtml(
+                            s.name
+                          )}</option>`
+                      )
+                      .join("")}
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                    Filter Mata Pelajaran
+                  </label>
+                  <select
+                    id="preview-subject-select"
+                    class="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 focus:border-emerald-600 focus:outline-none"
+                  >
+                    <option value="ALL" ${!subject ? "selected" : ""}>Semua Mata Pelajaran (${state.subjects.length})</option>
+                    ${state.subjects
+                      .map(
+                        (sub) =>
+                          `<option value="${sub.id}" ${sub.id === subject?.id ? "selected" : ""}>${escapeHtml(
+                            sub.name
+                          )}</option>`
+                      )
+                      .join("")}
+                  </select>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-action="export-json"
+                  class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition"
+                >
+                  Backup JSON
+                </button>
+                <label class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer">
+                  Restore JSON
+                  <input id="import-json-input" type="file" accept=".json" class="hidden" />
+                </label>
+                <button
+                  type="button"
+                  data-action="print-report"
+                  class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition shadow-sm"
+                >
+                  Cetak / Simpan PDF
+                </button>
+              </div>
+            </section>
+
+            <!-- Lembar Raport Siap Cetak -->
+            <article class="print-only-container bg-white rounded-2xl border border-slate-200 p-6 sm:p-10 shadow-sm space-y-6">
+              <header class="border-b-2 border-slate-800 pb-4 text-center space-y-1">
+                <div
+                  contenteditable="true"
+                  data-action="school-field"
+                  data-field="namaSekolah"
+                  class="editable-narasi text-xs sm:text-sm font-bold tracking-wider uppercase text-slate-700"
+                >${escapeHtml(school.namaSekolah || "")}</div>
+                <div
+                  contenteditable="true"
+                  data-action="school-field"
+                  data-field="brandTitle"
+                  class="editable-narasi text-xl sm:text-2xl font-extrabold tracking-wide text-emerald-950"
+                >${escapeHtml(school.brandTitle || "")}</div>
+                <div
+                  contenteditable="true"
+                  data-action="school-field"
+                  data-field="alamat"
+                  class="editable-narasi text-xs text-slate-600"
+                >${escapeHtml(school.alamat || "")}</div>
+                <div
+                  contenteditable="true"
+                  data-action="school-field"
+                  data-field="kontak"
+                  class="editable-narasi text-xs text-slate-600"
+                >${escapeHtml(school.kontak || "")}</div>
+                <div
+                  contenteditable="true"
+                  data-action="school-field"
+                  data-field="judulRaport"
+                  class="editable-narasi pt-2 text-sm sm:text-base font-bold text-slate-900 underline underline-offset-4"
+                >${escapeHtml(school.judulRaport || "")}</div>
+              </header>
+
+              <!-- Identitas Siswa -->
+              <section class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm bg-slate-50/70 p-4 rounded-xl border border-slate-200">
+                <div class="flex items-center gap-2">
+                  <span class="font-semibold text-slate-600 w-28 shrink-0">Nama Siswa</span>
+                  <span>:</span>
+                  <span
+                    contenteditable="true"
+                    data-action="inline-meta"
+                    data-student-id="${student.id}"
+                    data-field="name"
+                    class="editable-narasi font-bold text-slate-900 flex-1"
+                  >${escapeHtml(student.name || "")}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="font-semibold text-slate-600 w-28 shrink-0">Tingkatan</span>
+                  <span>:</span>
+                  <span
+                    contenteditable="true"
+                    data-action="inline-meta"
+                    data-student-id="${student.id}"
+                    data-field="tingkatan"
+                    class="editable-narasi font-semibold text-slate-800 flex-1"
+                  >${escapeHtml(student.tingkatan || "-")}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="font-semibold text-slate-600 w-28 shrink-0">Kelas</span>
+                  <span>:</span>
+                  <span
+                    contenteditable="true"
+                    data-action="inline-meta"
+                    data-student-id="${student.id}"
+                    data-field="kelas"
+                    class="editable-narasi font-semibold text-slate-800 flex-1"
+                  >${escapeHtml(student.kelas || "-")}</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="font-semibold text-slate-600 w-28 shrink-0">Semester</span>
+                  <span>:</span>
+                  <span
+                    contenteditable="true"
+                    data-action="inline-meta"
+                    data-student-id="${student.id}"
+                    data-field="semester"
+                    class="editable-narasi font-semibold text-slate-800 flex-1"
+                  >${escapeHtml(student.semester || "")}</span>
+                </div>
+              </section>
+
+              <!-- Daftar Mata Pelajaran & Capaian -->
+              ${
+                state.subjects.length === 0
+                  ? `<div class="p-8 rounded-xl border border-dashed border-slate-300 text-center text-xs sm:text-sm text-slate-500">
+                       Belum ada mata pelajaran yang ditambahkan. Buka tab <strong>2. Mapel &amp; Variabel</strong> untuk mengisi secara manual.
+                     </div>`
+                  : (subject ? [subject] : state.subjects)
+                      .map(
+                        (subj, idx) => `
+                          <section class="section-block space-y-2.5">
+                            <div class="flex items-baseline justify-between gap-2 border-b border-slate-300 pb-1">
+                              <h3 class="text-sm sm:text-base font-bold text-slate-900">
+                                ${idx + 1}. ${escapeHtml(subj.name)}
+                              </h3>
+                              ${
+                                subj.teacher
+                                  ? `<span class="text-xs text-slate-500">Pengampu/Guru: ${escapeHtml(subj.teacher)}</span>`
+                                  : ""
+                              }
+                            </div>
+
+                            ${
+                              subj.variables.length === 0
+                                ? `<p class="text-xs text-slate-500 italic py-2">Belum ada variabel penilaian pada mata pelajaran ini.</p>`
+                                : `<div class="overflow-x-auto border border-slate-300 rounded-lg">
+                                     <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                                       <thead>
+                                         <tr class="bg-slate-100 border-b border-slate-300 text-slate-800">
+                                           <th class="py-2 px-3 font-semibold w-10 text-center">No</th>
+                                           <th class="py-2 px-3 font-semibold w-48">Variabel Penilaian</th>
+                                           <th class="py-2 px-3 font-semibold w-28 text-center">Capaian</th>
+                                           <th class="py-2 px-3 font-semibold">Catatan / Narasi (Klik untuk edit)</th>
+                                         </tr>
+                                       </thead>
+                                       <tbody class="divide-y divide-slate-200">
+                                         ${subj.variables
+                                           .map((v, vIdx) => {
+                                             const entry = getEntry(student, subj.id, v.id);
+                                             const displayNote =
+                                               entry.note ||
+                                               generateNarrativeForVariable(
+                                                 student,
+                                                 subj,
+                                                 v,
+                                                 state.sentenceBank
+                                               );
+                                             return `
+                                               <tr>
+                                                 <td class="py-2 px-3 text-center text-slate-600 align-top">${vIdx + 1}</td>
+                                                 <td class="py-2 px-3 font-semibold text-slate-800 align-top">${escapeHtml(
+                                                   v.label
+                                                 )}</td>
+                                                 <td class="py-2 px-3 text-center font-bold text-emerald-900 align-top">${escapeHtml(
+                                                   entry.value || "-"
+                                                 )}</td>
+                                                 <td class="py-2 px-3 text-slate-800 align-top">
+                                                   <div
+                                                     contenteditable="true"
+                                                     data-action="inline-narasi"
+                                                     data-student-id="${student.id}"
+                                                     data-subject-id="${subj.id}"
+                                                     data-variable-id="${v.id}"
+                                                     class="editable-narasi leading-relaxed"
+                                                   >${escapeHtml(displayNote)}</div>
+                                                 </td>
+                                               </tr>
+                                             `;
+                                           })
+                                           .join("")}
+                                       </tbody>
+                                     </table>
+                                   </div>`
+                            }
+                          </section>
+                        `
+                      )
+                      .join("")
+              }
+
+              <!-- Keterangan Skala & Catatan Bawah -->
+              <section class="section-block pt-2 space-y-1 text-xs text-slate-600 border-t border-slate-200">
+                <div
+                  contenteditable="true"
+                  data-action="school-field"
+                  data-field="keteranganSkala"
+                  class="editable-narasi font-semibold text-slate-700"
+                >${escapeHtml(school.keteranganSkala || "")}</div>
+                <div
+                  contenteditable="true"
+                  data-action="school-field"
+                  data-field="catatanBawah"
+                  class="editable-narasi"
+                >${escapeHtml(school.catatanBawah || "")}</div>
+              </section>
+
+              <!-- Blok Tanda Tangan -->
+              <footer class="section-block pt-4 grid grid-cols-1 sm:grid-cols-3 gap-6 text-center text-xs sm:text-sm text-slate-800">
+                <div class="space-y-14">
+                  <div>Mengetahui,<br /><span class="font-semibold">Kepala Sekolah</span></div>
+                  <div
+                    contenteditable="true"
+                    data-action="school-field"
+                    data-field="kepalaSekolah"
+                    class="editable-narasi font-bold underline underline-offset-4 inline-block"
+                  >${escapeHtml(school.kepalaSekolah || "")}</div>
+                </div>
+                <div class="space-y-14">
+                  <div>Orang Tua / Wali Siswa,<br /><span class="font-semibold text-transparent select-none">.</span></div>
+                  <div class="font-semibold border-t border-slate-400 pt-1 mx-6">
+                    ( .................................... )
+                  </div>
+                </div>
+                <div class="space-y-14">
+                  <div>
+                    <span
+                      contenteditable="true"
+                      data-action="school-field"
+                      data-field="tempatTanggal"
+                      class="editable-narasi"
+                    >${escapeHtml(school.tempatTanggal || "")}</span><br />
+                    <span
+                      contenteditable="true"
+                      data-action="school-field"
+                      data-field="waliKelasLabel"
+                      class="editable-narasi font-semibold"
+                    >${escapeHtml(school.waliKelasLabel || "")}</span>
+                  </div>
+                  <div
+                    contenteditable="true"
+                    data-action="school-field"
+                    data-field="waliKelasNama"
+                    class="editable-narasi font-bold underline underline-offset-4 inline-block"
+                  >${escapeHtml(school.waliKelasNama || "")}</div>
+                </div>
+              </footer>
+            </article>
+          </main>
+        `;
+      }
+
+      function renderSubjectsTab() {
+        const subject = getSelectedSubject();
+
+        return `
+          <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+            <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h2 class="text-base sm:text-lg font-bold text-slate-900">Manajemen Mata Pelajaran &amp; Variabel Penilaian</h2>
+                  <p class="text-xs sm:text-sm text-slate-500">
+                    Tambahkan mata pelajaran secara manual lalu tentukan sendiri jumlah serta nama variabel penilaiannya.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-action="reset-data"
+                  class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold self-start"
+                >
+                  Reset Semua Data
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Mata Pelajaran</label>
+                  <input
+                    id="new-subject-name"
+                    type="text"
+                    placeholder="Contoh: Matematika, IPA, Tahfidz..."
+                    class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Guru / Pengampu (Opsional)</label>
+                  <input
+                    id="new-subject-teacher"
+                    type="text"
+                    placeholder="Nama guru pengampu..."
+                    class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-action="add-subject"
+                  class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition shadow-sm"
+                >
+                  + Tambah Mata Pelajaran
+                </button>
+              </div>
+
+              ${
+                state.subjects.length > 0
+                  ? `<div class="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                       ${state.subjects
+                         .map((sub) => {
+                           const active = sub.id === subject?.id;
+                           return `
+                             <div class="inline-flex items-center rounded-xl border ${
+                               active
+                                 ? "bg-emerald-700 text-white border-emerald-700"
+                                 : "bg-slate-50 text-slate-800 border-slate-300 hover:border-emerald-500"
+                             } overflow-hidden">
+                               <button
+                                 type="button"
+                                 data-action="select-subject-tab"
+                                 data-subject-id="${sub.id}"
+                                 class="px-3.5 py-1.5 text-xs sm:text-sm font-semibold"
+                               >
+                                 ${escapeHtml(sub.name)} (${sub.variables.length})
+                               </button>
+                               <button
+                                 type="button"
+                                 data-action="delete-subject"
+                                 data-subject-id="${sub.id}"
+                                 title="Hapus mata pelajaran"
+                                 class="px-2.5 py-1.5 text-xs ${
+                                   active ? "hover:bg-emerald-800 text-emerald-100" : "hover:bg-rose-100 text-rose-600"
+                                 }"
+                               >
+                                 ✕
+                               </button>
+                             </div>
+                           `;
+                         })
+                         .join("")}
+                     </div>`
+                  : ""
+              }
+            </section>
+
+            ${
+              !subject
+                ? `<section class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs sm:text-sm text-slate-500">
+                     Belum ada mata pelajaran. Ketik nama mata pelajaran di atas lalu klik <strong>+ Tambah Mata Pelajaran</strong>.
+                   </section>`
+                : `<section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-5">
+                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 border-b border-slate-100 pb-4">
+                       <div>
+                         <label class="block text-xs font-semibold text-slate-500 mb-1">Nama Mata Pelajaran Aktif</label>
+                         <input
+                           type="text"
+                           data-action="subject-meta"
+                           data-subject-id="${subject.id}"
+                           data-field="name"
+                           value="${escapeAttr(subject.name)}"
+                           class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                         />
+                       </div>
+                       <div>
+                         <label class="block text-xs font-semibold text-slate-500 mb-1">Guru / Pengampu</label>
+                         <input
+                           type="text"
+                           data-action="subject-meta"
+                           data-subject-id="${subject.id}"
+                           data-field="teacher"
+                           value="${escapeAttr(subject.teacher || "")}"
+                           placeholder="Isi nama guru..."
+                           class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-emerald-600 focus:outline-none"
+                         />
+                       </div>
+                     </div>
+
+                     <!-- Form Tambah Variabel Penilaian -->
+                     <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                       <div>
+                         <label class="block text-xs font-semibold text-slate-700 mb-1">Nama Variabel Penilaian</label>
+                         <input
+                           id="new-var-label"
+                           type="text"
+                           placeholder="Contoh: Pemahaman Konsep, Praktik..."
+                           class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+                         />
+                       </div>
+                       <div>
+                         <label class="block text-xs font-semibold text-slate-700 mb-1">Jenis Capaian</label>
+                         <select
+                           id="new-var-type"
+                           class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                         >
+                           <option value="predicate">Predikat (A, B, C, D)</option>
+                           <option value="score">Nilai Angka (0–100)</option>
+                           <option value="text">Catatan / Target Singkat</option>
+                         </select>
+                       </div>
+                       <button
+                         type="button"
+                         data-action="add-variable"
+                         data-subject-id="${subject.id}"
+                         class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition shadow-sm"
+                       >
+                         + Tambah Variabel
+                       </button>
+                     </div>
+
+                     <!-- Daftar Variabel & Template Khusus per Variabel -->
+                     <div class="space-y-4">
+                       ${
+                         subject.variables.length === 0
+                           ? `<p class="text-xs sm:text-sm text-slate-500 text-center py-6 border border-dashed border-slate-200 rounded-xl">
+                                Belum ada variabel pada mata pelajaran <strong>${escapeHtml(subject.name)}</strong>. Tambahkan variabel sesuai kebutuhanmu.
+                              </p>`
+                           : subject.variables
+                               .map(
+                                 (v, idx) => `
+                                   <div class="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                       <div class="flex items-center gap-2 flex-1">
+                                         <span class="text-xs font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">#${
+                                           idx + 1
+                                         }</span>
+                                         <input
+                                           type="text"
+                                           data-action="var-meta"
+                                           data-subject-id="${subject.id}"
+                                           data-variable-id="${v.id}"
+                                           data-field="label"
+                                           value="${escapeAttr(v.label)}"
+                                           class="rounded-lg border border-slate-300 px-2.5 py-1 text-sm font-bold text-slate-900 flex-1 max-w-md focus:border-emerald-600 focus:outline-none"
+                                         />
+                                         <select
+                                           data-action="var-meta"
+                                           data-subject-id="${subject.id}"
+                                           data-variable-id="${v.id}"
+                                           data-field="type"
+                                           class="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                                         >
+                                           <option value="predicate" ${v.type === "predicate" ? "selected" : ""}>Predikat A–D</option>
+                                           <option value="score" ${v.type === "score" ? "selected" : ""}>Nilai 0–100</option>
+                                           <option value="text" ${v.type === "text" ? "selected" : ""}>Catatan/Target</option>
+                                         </select>
+                                       </div>
+                                       <div class="flex items-center gap-1.5">
+                                         <button
+                                           type="button"
+                                           data-action="move-var"
+                                           data-subject-id="${subject.id}"
+                                           data-variable-id="${v.id}"
+                                           data-dir="up"
+                                           class="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 text-xs"
+                                         >↑</button>
+                                         <button
+                                           type="button"
+                                           data-action="move-var"
+                                           data-subject-id="${subject.id}"
+                                           data-variable-id="${v.id}"
+                                           data-dir="down"
+                                           class="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 text-xs"
+                                         >↓</button>
+                                         <button
+                                           type="button"
+                                           data-action="delete-var"
+                                           data-subject-id="${subject.id}"
+                                           data-variable-id="${v.id}"
+                                           class="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold"
+                                         >Hapus</button>
+                                       </div>
+                                     </div>
+
+                                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+                                       ${PREDICATE_SCALE.map(
+                                         (p) => `
+                                           <div>
+                                             <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                                               Template Predikat ${p} (Opsional)
+                                             </label>
+                                             <input
+                                               type="text"
+                                               data-action="var-template-input"
+                                               data-subject-id="${subject.id}"
+                                               data-variable-id="${v.id}"
+                                               data-pred="${p}"
+                                               value="${escapeAttr((v.templates && v.templates[p]) || "")}"
+                                               placeholder="Kosongkan untuk pakai Bank Kalimat..."
+                                               class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs focus:bg-white focus:border-emerald-600 focus:outline-none"
+                                             />
+                                           </div>
+                                         `
+                                       ).join("")}
+                                     </div>
+                                   </div>
+                                 `
+                               )
+                               .join("")
+                       }
+                     </div>
+                   </section>`
+            }
+          </main>
+        `;
+      }
+
+      function renderSentenceBankTab() {
+        const bank = state.sentenceBank || createDefaultSentenceBank();
+        const predTpl = bank.predicateTemplates || {};
+        const condTpl = bank.conditionTemplates || {};
+
+        return `
+          <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+            <section class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h2 class="text-lg font-bold text-slate-900">Bank Kalimat / Template Berbasis Predikat &amp; Kondisi</h2>
+                  <p class="text-xs sm:text-sm text-slate-500">
+                    Susun atau edit manual kalimat dasar untuk predikat <strong>A, B, C, D</strong> dan tag <strong>kondisi observasi</strong>. Variabel yang belum punya template khusus akan memakai template bank ini.
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-action="apply-bank-nonmanual"
+                    class="px-3.5 py-2 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs sm:text-sm font-semibold transition"
+                  >
+                    Terapkan ke Narasi Otomatis
+                  </button>
+                  <button
+                    type="button"
+                    data-action="apply-bank-all"
+                    class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition shadow-sm"
+                  >
+                    Terapkan ke Semua Siswa
+                  </button>
+                </div>
+              </div>
+
+              <div class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
+                Variabel placeholder yang didukung:
+                <code class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-semibold">{nama}</code>,
+                <code class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-semibold">{predikat}</code>,
+                <code class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-semibold">{variabel}</code>,
+                <code class="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-semibold">{mapel}</code>.
+              </div>
+
+              <div class="space-y-3">
+                <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide">
+                  1. Template Kalimat Berdasarkan Predikat (A, B, C, D)
+                </h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  ${PREDICATE_SCALE.map(
+                    (p) => `
+                      <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-2">
+                        <label class="block text-xs font-bold text-emerald-900">
+                          Kalimat Template Predikat ${p}
+                        </label>
+                        <textarea
+                          rows="2"
+                          data-action="bank-predicate-input"
+                          data-pred="${p}"
+                          placeholder="Tulis kalimat template untuk predikat ${p}..."
+                          class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-800 focus:border-emerald-600 focus:outline-none"
+                        >${escapeHtml(predTpl[p] || "")}</textarea>
+                      </div>
+                    `
+                  ).join("")}
+                </div>
+              </div>
+
+              <div class="space-y-3 pt-2">
+                <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide">
+                  2. Kalimat Tambahan Berdasarkan Kondisi Observasi
+                </h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  ${CONDITION_TAGS.map(
+                    (tag) => `
+                      <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-2">
+                        <label class="block text-xs font-bold text-slate-800">
+                          Kondisi: ${escapeHtml(tag.label)}
+                        </label>
+                        <input
+                          type="text"
+                          data-action="bank-condition-input"
+                          data-tag-id="${tag.id}"
+                          value="${escapeAttr(condTpl[tag.id] || "")}"
+                          placeholder="Tulis kalimat pelengkap kondisi..."
+                          class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-800 focus:border-emerald-600 focus:outline-none"
+                        />
+                      </div>
+                    `
+                  ).join("")}
+                </div>
+              </div>
+            </section>
+          </main>
+        `;
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function escapeAttr(str) {
+        return escapeHtml(str).replace(/'/g, "&#39;");
+      }
+
+      function render() {
+        const appEl = document.getElementById("app");
+        if (!appEl) return;
+
+        let bodyContent = "";
+        if (state.activeTab === "input") bodyContent = renderInputTab();
+        else if (state.activeTab === "preview") bodyContent = renderPreviewTab();
+        else if (state.activeTab === "subjects") bodyContent = renderSubjectsTab();
+        else if (state.activeTab === "bank") bodyContent = renderSentenceBankTab();
+
+        appEl.innerHTML = renderTopHeader() + bodyContent;
+      }
+
+      document.addEventListener("click", (e) => {
+        const target = e.target.closest("[data-action]");
+        if (!target) return;
+
+        const action = target.getAttribute("data-action");
+
+        if (action === "switch-tab") {
+          state.activeTab = target.getAttribute("data-tab");
+          saveState();
+          render();
+        } else if (action === "select-student") {
+          state.selectedStudentId = target.getAttribute("data-student-id");
+          saveState();
+          render();
+        } else if (action === "select-subject-tab") {
+          state.selectedSubjectId = target.getAttribute("data-subject-id");
+          saveState();
+          render();
+        } else if (action === "add-student") {
+          addNewStudent();
+        } else if (action === "delete-student") {
+          deleteStudent(target.getAttribute("data-student-id"));
+        } else if (action === "add-subject") {
+          addSubject();
+        } else if (action === "delete-subject") {
+          deleteSubject(target.getAttribute("data-subject-id"));
+        } else if (action === "add-variable") {
+          addVariableToSubject(target.getAttribute("data-subject-id"));
+        } else if (action === "delete-var") {
+          deleteVariableFromSubject(target.getAttribute("data-subject-id"), target.getAttribute("data-variable-id"));
+        } else if (action === "move-var") {
+          moveVariable(
+            target.getAttribute("data-subject-id"),
+            target.getAttribute("data-variable-id"),
+            target.getAttribute("data-dir")
+          );
+        } else if (action === "reset-data") {
+          resetAllData();
+        } else if (action === "toggle-tag") {
+          toggleConditionTag(target.getAttribute("data-student-id"), target.getAttribute("data-tag-id"));
+        } else if (action === "regenerate-subject-all") {
+          regenerateNarrative(target.getAttribute("data-student-id"), target.getAttribute("data-subject-id"), "ALL");
+        } else if (action === "regen-single-var") {
+          regenerateNarrative(
+            target.getAttribute("data-student-id"),
+            target.getAttribute("data-subject-id"),
+            target.getAttribute("data-variable-id")
+          );
+        } else if (action === "go-preview") {
+          state.selectedStudentId = target.getAttribute("data-student-id");
+          state.selectedSubjectId = target.getAttribute("data-subject-id");
+          state.activeTab = "preview";
+          saveState();
+          render();
+        } else if (action === "apply-bank-nonmanual") {
+          applySentenceBankToStudents(false);
+        } else if (action === "apply-bank-all") {
+          applySentenceBankToStudents(true);
+        } else if (action === "export-json") {
+          exportBackupJson();
+        } else if (action === "print-report") {
+          window.print();
+        }
+      });
+
+      document.addEventListener("change", (e) => {
+        const target = e.target;
+
+        if (target.id === "select-student-main" || target.id === "preview-student-select") {
+          state.selectedStudentId = target.value;
+          saveState();
+          render();
+          return;
+        }
+
+        if (target.id === "select-subject-main" || target.id === "preview-subject-select") {
+          state.selectedSubjectId = target.value === "ALL" ? "" : target.value;
+          saveState();
+          render();
+          return;
+        }
+
+        if (target.id === "import-json-input") {
+          const file = target.files && target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const imported = JSON.parse(reader.result);
+              state = { ...state, ...imported };
+              saveState();
+              showToast("Data backup JSON berhasil dimuat");
+              render();
+            } catch (_) {
+              showToast("File JSON tidak valid");
+            }
+          };
+          reader.readAsText(file);
+          return;
+        }
+
+        const action = target.getAttribute("data-action");
+        if (action === "var-value-change") {
+          updateVariableValue(
+            target.getAttribute("data-student-id"),
+            target.getAttribute("data-subject-id"),
+            target.getAttribute("data-variable-id"),
+            target.value
+          );
+        } else if (action === "var-meta") {
+          const subject = state.subjects.find((s) => s.id === target.getAttribute("data-subject-id"));
+          const variable = subject?.variables.find((v) => v.id === target.getAttribute("data-variable-id"));
+          const field = target.getAttribute("data-field");
+          if (variable && field) {
+            variable[field] = target.value;
+            saveState();
+            render();
+          }
+        }
+      });
+
+      document.addEventListener("input", (e) => {
+        const target = e.target;
+        const action = target.getAttribute("data-action");
+
+        if (action === "narrative-textarea") {
+          updateNarrativeManual(
+            target.getAttribute("data-student-id"),
+            target.getAttribute("data-subject-id"),
+            target.getAttribute("data-variable-id"),
+            target.value
+          );
+        } else if (action === "var-value-input") {
+          const student = state.students.find((s) => s.id === target.getAttribute("data-student-id"));
+          const subject = state.subjects.find((s) => s.id === target.getAttribute("data-subject-id"));
+          const varId = target.getAttribute("data-variable-id");
+          const variable = subject?.variables.find((v) => v.id === varId);
+          if (student && subject && variable) {
+            const entry = getEntry(student, subject.id, varId);
+            entry.value = target.value;
+            if (!student.manualEdits[`${subject.id}::${varId}`]) {
+              entry.note = generateNarrativeForVariable(student, subject, variable, state.sentenceBank);
+            }
+            saveState();
+          }
+        } else if (action === "subject-meta") {
+          const subject = state.subjects.find((s) => s.id === target.getAttribute("data-subject-id"));
+          const field = target.getAttribute("data-field");
+          if (subject && field) {
+            subject[field] = target.value;
+            saveState();
+          }
+        } else if (action === "var-meta") {
+          const subject = state.subjects.find((s) => s.id === target.getAttribute("data-subject-id"));
+          const variable = subject?.variables.find((v) => v.id === target.getAttribute("data-variable-id"));
+          const field = target.getAttribute("data-field");
+          if (variable && field) {
+            variable[field] = target.value;
+            saveState();
+          }
+        } else if (action === "var-template-input") {
+          const subject = state.subjects.find((s) => s.id === target.getAttribute("data-subject-id"));
+          const variable = subject?.variables.find((v) => v.id === target.getAttribute("data-variable-id"));
+          const pred = target.getAttribute("data-pred");
+          if (variable && pred) {
+            if (!variable.templates) variable.templates = {};
+            variable.templates[pred] = target.value;
+            saveState();
+          }
+        } else if (action === "bank-predicate-input") {
+          const pred = target.getAttribute("data-pred");
+          if (pred) {
+            if (!state.sentenceBank) state.sentenceBank = createDefaultSentenceBank();
+            if (!state.sentenceBank.predicateTemplates) state.sentenceBank.predicateTemplates = {};
+            state.sentenceBank.predicateTemplates[pred] = target.value;
+            saveState();
+          }
+        } else if (action === "bank-condition-input") {
+          const tagId = target.getAttribute("data-tag-id");
+          if (tagId) {
+            if (!state.sentenceBank) state.sentenceBank = createDefaultSentenceBank();
+            if (!state.sentenceBank.conditionTemplates) state.sentenceBank.conditionTemplates = {};
+            state.sentenceBank.conditionTemplates[tagId] = target.value;
+            saveState();
+          }
+        }
+      });
+
+      document.addEventListener(
+        "blur",
+        (e) => {
+          const target = e.target;
+          if (!target || !target.hasAttribute || !target.hasAttribute("contenteditable")) return;
+
+          const action = target.getAttribute("data-action");
+          if (action === "inline-narasi") {
+            updateNarrativeManual(
+              target.getAttribute("data-student-id"),
+              target.getAttribute("data-subject-id"),
+              target.getAttribute("data-variable-id"),
+              target.textContent || ""
+            );
+          } else if (action === "inline-meta") {
+            const student = state.students.find((s) => s.id === target.getAttribute("data-student-id"));
+            const field = target.getAttribute("data-field");
+            if (student && field) {
+              student[field] = (target.textContent || "").trim();
+              saveState(true);
+            }
+          } else if (action === "school-field") {
+            const field = target.getAttribute("data-field");
+            if (field && state.schoolInfo) {
+              state.schoolInfo[field] = (target.textContent || "").trim();
+              saveState(true);
+            }
+          }
+        },
+        true
+      );
+
+      render();
+    })();
+  </script>
+</body>
+</html>
